@@ -52,7 +52,8 @@ jobs:
 
       - name: Build .deb package
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo "0.1.0")
+          RAW_VER=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+          VERSION="${RAW_VER:-0.1.0}"
           ARCH=$(dpkg --print-architecture)
           PKG_DIR="dist/filmrender_${VERSION}_${ARCH}"
 
