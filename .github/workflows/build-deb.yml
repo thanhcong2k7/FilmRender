@@ -1,0 +1,99 @@
+name: Build Linux x86_64 (.deb & binary)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-linux-x64:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies and wxWidgets GTK3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            dpkg-dev \
+            libwxgtk3.2-dev
+
+      - name: Configure with CMake
+        run: |
+          WX_CFG=$(command -v wx-config)
+          if [ -z "$WX_CFG" ]; then
+            echo "No wx-config found!"
+            exit 1
+          fi
+          echo "Using wx-config: $WX_CFG"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DwxWidgets_CONFIG_EXECUTABLE="$WX_CFG"
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Run core tests
+        run: xvfb-run -a ctest --test-dir build --output-on-failure -V
+
+      - name: Package standalone Linux x64 binary bundle
+        run: |
+          mkdir -p dist/FilmRender-linux-x64
+          cp build/FilmRender dist/FilmRender-linux-x64/
+          cp README.md dist/FilmRender-linux-x64/
+          chmod +x dist/FilmRender-linux-x64/FilmRender
+          tar -czf dist/FilmRender-linux-x86_64.tar.gz -C dist FilmRender-linux-x64
+
+      - name: Build .deb package
+        run: |
+          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo "0.1.0")
+          ARCH=$(dpkg --print-architecture)
+          PKG_DIR="dist/filmrender_${VERSION}_${ARCH}"
+
+          mkdir -p "${PKG_DIR}/DEBIAN"
+          mkdir -p "${PKG_DIR}/usr/bin"
+          mkdir -p "${PKG_DIR}/usr/share/doc/filmrender"
+
+          cp build/FilmRender "${PKG_DIR}/usr/bin/FilmRender"
+          chmod 0755 "${PKG_DIR}/usr/bin/FilmRender"
+          cp README.md "${PKG_DIR}/usr/share/doc/filmrender/"
+
+          # Auto-detect shared library dependencies (e.g., libwx_gtk3u_*, libstdc++6)
+          mkdir -p debian
+          cat << 'EOF' > debian/control
+          Source: filmrender
+          Section: video
+          Priority: optional
+          Maintainer: FilmRender Maintainers <noreply@example.com>
+          EOF
+          DEPS=$(dpkg-shlibdeps -O "${PKG_DIR}/usr/bin/FilmRender" | sed 's/^shlibs:Depends=//')
+          rm -rf debian
+
+          cat << EOF > "${PKG_DIR}/DEBIAN/control"
+          Package: filmrender
+          Version: ${VERSION}
+          Section: video
+          Priority: optional
+          Architecture: ${ARCH}
+          Depends: ${DEPS}
+          Maintainer: FilmRender Maintainers <noreply@example.com>
+          Description: FilmRender application
+           Standalone Linux x86_64 build of FilmRender.
+          EOF
+
+          dpkg-deb --build --root-owner-group "${PKG_DIR}"
+
+      - name: Upload Linux x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FilmRender-linux-x86_64
+          path: |
+            dist/FilmRender-linux-x86_64.tar.gz
+            dist/*.deb
+          if-no-files-found: error
